@@ -12,6 +12,13 @@ import {
 import { CampaignStepper } from "@/components/media-buyer/campaigns/CampaignStepper";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { extractErrorMessage } from "@/lib/apiError";
 import {
@@ -24,7 +31,8 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
-  Sparkles,
+  Check,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -73,6 +81,8 @@ export function CampaignProgramSelectionStep2({
 
   // Filter & Search State
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const isInitialSearchMount = useRef(true);
   const [category, setCategory] = useState("ALL");
   const [instantOnly, setInstantOnly] = useState(false);
   const [attributionEnabled, setAttributionEnabled] = useState(false);
@@ -128,13 +138,24 @@ export function CampaignProgramSelectionStep2({
     );
   };
 
-  const loadPrograms = () => {
+  const lastQueryKeyRef = useRef<string>("");
+
+  const loadPrograms = (force = false) => {
+    if (!campaign?.id) return;
+
+    const queryKey = `${campaign.id}|${page}|${perPage}|${category}|${instantOnly}|${attributionEnabled}|${sortBy}|${sortOrder}|${debouncedSearch}`;
+
+    if (!force && lastQueryKeyRef.current === queryKey) {
+      return;
+    }
+    lastQueryKeyRef.current = queryKey;
+
     callGetProgramsRef.current(
       fetchCampaignProgramsApi({
         campaign_id: campaign.id,
         page,
         per_page: perPage,
-        search: searchTerm.trim() || undefined,
+        search: debouncedSearch || undefined,
         category: category !== "ALL" ? category : undefined,
         instant_only: instantOnly || undefined,
         attribution_enabled: attributionEnabled || undefined,
@@ -153,24 +174,41 @@ export function CampaignProgramSelectionStep2({
         }
       },
       (err: any) => {
+        lastQueryKeyRef.current = "";
         const msg = extractErrorMessage(err, "Failed to load campaign programs.");
         console.warn(msg);
       }
     );
   };
 
+  // Debounced search updater (does NOT call loadPrograms directly)
   useEffect(() => {
-    loadPrograms();
-  }, [campaign.id, page, perPage, category, instantOnly, attributionEnabled, sortBy, sortOrder]);
-
-  // Debounced search
-  useEffect(() => {
+    if (isInitialSearchMount.current) {
+      isInitialSearchMount.current = false;
+      return;
+    }
     const timer = setTimeout(() => {
+      const trimmed = searchTerm.trim();
+      setDebouncedSearch((prev) => (prev === trimmed ? prev : trimmed));
       setPage(1);
-      loadPrograms();
     }, 350);
     return () => clearTimeout(timer);
   }, [searchTerm]);
+
+  // Single centralized effect to fetch programs
+  useEffect(() => {
+    loadPrograms();
+  }, [
+    campaign.id,
+    page,
+    perPage,
+    category,
+    instantOnly,
+    attributionEnabled,
+    sortBy,
+    sortOrder,
+    debouncedSearch,
+  ]);
 
   // Column sorting handler
   const handleSort = (field: SortableField) => {
@@ -214,7 +252,9 @@ export function CampaignProgramSelectionStep2({
   };
 
   const handleResetFilters = () => {
+    lastQueryKeyRef.current = "";
     setSearchTerm("");
+    setDebouncedSearch("");
     setCategory("ALL");
     setInstantOnly(false);
     setAttributionEnabled(false);
@@ -238,10 +278,17 @@ export function CampaignProgramSelectionStep2({
   const endRecord = Math.min(page * perPage, total);
   const totalPages = Math.ceil(total / perPage) || 1;
 
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() ||
+    category !== "ALL" ||
+    instantOnly ||
+    attributionEnabled
+  );
+
   return (
     <div className="max-w-7xl mx-auto w-full space-y-6">
       {/* 4-Step Stepper */}
-      <CampaignStepper currentStep={2} onStepClick={(s) => s === 1 && onBack()} />
+      <CampaignStepper currentStep={2} />
 
       {/* Campaign State Banner */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs p-4 flex flex-wrap items-center justify-between gap-4">
@@ -260,7 +307,6 @@ export function CampaignProgramSelectionStep2({
               Selected Brand
             </p>
             <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="w-2 h-2 rounded-full bg-primary" />
               <span className="text-sm font-semibold text-gray-800">
                 {campaign.brand_name || campaign.brand_domain || "Brand"}
               </span>
@@ -280,90 +326,126 @@ export function CampaignProgramSelectionStep2({
       {/* Program Selection Table Container */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
         {/* Filters and Search Toolbar */}
-        <div className="p-5 border-b border-gray-200 bg-gray-50/50 space-y-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="p-4 border-b border-gray-200 bg-white space-y-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Search Box (Audience Name or Website) */}
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative flex-1 max-w-lg">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search by audience name or website..."
-                className="pl-9 h-9 text-xs sm:text-sm bg-white"
+                className="pl-9 pr-8 h-9 text-xs sm:text-sm bg-gray-50/70 border-gray-200 focus:bg-white rounded-lg transition-colors"
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             {/* Filter 1: Category Dropdown */}
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="category-filter"
-                className="text-xs font-semibold text-gray-600 shrink-0"
-              >
-                Category:
-              </label>
-              <select
-                id="category-filter"
+            <div className="w-full sm:w-56 shrink-0">
+              <Select
                 value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
+                onValueChange={(val) => {
+                  setCategory(val);
                   setPage(1);
                 }}
-                className="h-9 px-3 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-primary"
               >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat === "ALL" ? "All Categories" : cat}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="w-full h-9 text-xs bg-white border-gray-200 text-gray-700 font-medium rounded-lg shadow-2xs hover:bg-gray-50">
+                  <span className="text-gray-400 font-normal mr-1">Category:</span>
+                  <SelectValue placeholder="All Categories" />
+                </SelectTrigger>
+                <SelectContent className="max-h-64">
+                  {CATEGORIES.map((cat) => (
+                    <SelectItem key={cat} value={cat} className="text-xs">
+                      {cat === "ALL" ? "All Categories" : cat}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
-          {/* Checkbox Filters */}
-          <div className="flex flex-wrap items-center gap-6 pt-2 border-t border-gray-200/60 text-xs">
-            <span className="font-semibold text-gray-500 uppercase tracking-wider text-[11px]">
-              Filter Options:
-            </span>
+          {/* Quick Filter Chips & Reset */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-gray-100">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mr-1">
+                Filters:
+              </span>
 
-            {/* Filter 2: Instant Programs Only */}
-            <label className="flex items-center gap-2 cursor-pointer font-medium text-gray-700 hover:text-gray-900 select-none">
-              <input
-                type="checkbox"
-                checked={instantOnly}
-                onChange={(e) => {
-                  setInstantOnly(e.target.checked);
+              {/* Filter 2: Instant Programs Only */}
+              <button
+                type="button"
+                onClick={() => {
+                  setInstantOnly(!instantOnly);
                   setPage(1);
                 }}
-                className="w-4 h-4 rounded text-primary focus:ring-primary border-gray-300 cursor-pointer"
-              />
-              <span>Instant Programs Only</span>
-              <span className="text-[10px] text-gray-400">(Pre-approved brand)</span>
-            </label>
+                className={cn(
+                  "inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer select-none",
+                  instantOnly
+                    ? "bg-primary/10 border-primary/30 text-primary font-semibold shadow-2xs"
+                    : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300"
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors",
+                    instantOnly
+                      ? "bg-primary border-primary text-white"
+                      : "border-gray-300 bg-white"
+                  )}
+                >
+                  {instantOnly && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                </span>
+                <span>Instant Programs Only</span>
+              </button>
 
-            {/* Filter 3: Attribution Enabled Programs Only */}
-            <label className="flex items-center gap-2 cursor-pointer font-medium text-gray-700 hover:text-gray-900 select-none">
-              <input
-                type="checkbox"
-                checked={attributionEnabled}
-                onChange={(e) => {
-                  setAttributionEnabled(e.target.checked);
+              {/* Filter 3: Attribution Enabled Programs Only */}
+              <button
+                type="button"
+                onClick={() => {
+                  setAttributionEnabled(!attributionEnabled);
                   setPage(1);
                 }}
-                className="w-4 h-4 rounded text-primary focus:ring-primary border-gray-300 cursor-pointer"
-              />
-              <span>Attribution Enabled Programs Only</span>
-              <span className="text-[10px] text-gray-400">(Shipment log feed active)</span>
-            </label>
+                className={cn(
+                  "inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer select-none",
+                  attributionEnabled
+                    ? "bg-primary/10 border-primary/30 text-primary font-semibold shadow-2xs"
+                    : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:border-gray-300"
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors",
+                    attributionEnabled
+                      ? "bg-primary border-primary text-white"
+                      : "border-gray-300 bg-white"
+                  )}
+                >
+                  {attributionEnabled && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                </span>
+                <span>Attribution Enabled Only</span>
+              </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="text-primary hover:opacity-80 text-xs font-semibold underline ml-auto flex items-center gap-1 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset Filters</span>
-            </button>
+            {/* Reset Filters Action */}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="text-xs font-semibold text-primary hover:text-primary/80 flex items-center gap-1.5 transition-colors cursor-pointer py-1 px-2 rounded-md hover:bg-primary/5 ml-auto"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Filters</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -419,9 +501,9 @@ export function CampaignProgramSelectionStep2({
                 {/* 4. Media CPM */}
                 <th
                   onClick={() => handleSort("media_cpm")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-right"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <span>Media CPM</span>
                     {renderSortIcon("media_cpm")}
                   </div>
@@ -430,7 +512,7 @@ export function CampaignProgramSelectionStep2({
                 {/* 5. Category */}
                 <th
                   onClick={() => handleSort("category")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
                   <div className="flex items-center gap-1.5">
                     <span>Category</span>
@@ -441,7 +523,7 @@ export function CampaignProgramSelectionStep2({
                 {/* 6. Website */}
                 <th
                   onClick={() => handleSort("website")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
                   <div className="flex items-center gap-1.5">
                     <span>Website</span>
@@ -452,9 +534,9 @@ export function CampaignProgramSelectionStep2({
                 {/* 7. Annual Reach */}
                 <th
                   onClick={() => handleSort("annual_reach")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-right"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <span>Annual Reach</span>
                     {renderSortIcon("annual_reach")}
                   </div>
@@ -463,9 +545,9 @@ export function CampaignProgramSelectionStep2({
                 {/* 8. Female % */}
                 <th
                   onClick={() => handleSort("female")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-right"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <span>Female %</span>
                     {renderSortIcon("female")}
                   </div>
@@ -474,9 +556,9 @@ export function CampaignProgramSelectionStep2({
                 {/* 9. Male % */}
                 <th
                   onClick={() => handleSort("male")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-right"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <span>Male %</span>
                     {renderSortIcon("male")}
                   </div>
@@ -485,9 +567,9 @@ export function CampaignProgramSelectionStep2({
                 {/* 10. Avg Order Value */}
                 <th
                   onClick={() => handleSort("avg_order_value")}
-                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-right"
+                  className="px-4 py-3 cursor-pointer hover:bg-gray-200 transition-colors whitespace-nowrap text-left"
                 >
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <span>Avg Order Value</span>
                     {renderSortIcon("avg_order_value")}
                   </div>
@@ -601,8 +683,7 @@ export function CampaignProgramSelectionStep2({
                     {/* 2. Program Type */}
                     <td className="px-4 py-3 align-middle whitespace-nowrap">
                       {isInstant ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <Sparkles className="w-3 h-3 text-emerald-600" />
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           Instant
                         </span>
                       ) : (
@@ -626,7 +707,7 @@ export function CampaignProgramSelectionStep2({
                     </td>
 
                     {/* 4. Media CPM */}
-                    <td className="px-4 py-3 align-middle text-right font-mono font-medium text-gray-900 whitespace-nowrap">
+                    <td className="px-4 py-3 align-middle text-left font-medium text-gray-900 whitespace-nowrap tabular-nums">
                       {cpmFormatted}
                     </td>
 
@@ -638,7 +719,7 @@ export function CampaignProgramSelectionStep2({
                     </td>
 
                     {/* 6. Website */}
-                    <td className="px-4 py-3 align-middle whitespace-nowrap font-mono text-[11px]">
+                    <td className="px-4 py-3 align-middle whitespace-nowrap text-[11px]">
                       {p.website ? (
                         <a
                           href={
@@ -659,22 +740,22 @@ export function CampaignProgramSelectionStep2({
                     </td>
 
                     {/* 7. Annual Reach */}
-                    <td className="px-4 py-3 align-middle text-right font-mono text-gray-700 whitespace-nowrap">
+                    <td className="px-4 py-3 align-middle text-left text-gray-700 whitespace-nowrap tabular-nums">
                       {reachFormatted}
                     </td>
 
                     {/* 8. Female % */}
-                    <td className="px-4 py-3 align-middle text-right font-mono text-gray-700 whitespace-nowrap">
+                    <td className="px-4 py-3 align-middle text-left text-gray-700 whitespace-nowrap tabular-nums">
                       {femaleFormatted}
                     </td>
 
                     {/* 9. Male % */}
-                    <td className="px-4 py-3 align-middle text-right font-mono text-gray-700 whitespace-nowrap">
+                    <td className="px-4 py-3 align-middle text-left text-gray-700 whitespace-nowrap tabular-nums">
                       {maleFormatted}
                     </td>
 
                     {/* 10. Avg Order Value */}
-                    <td className="px-4 py-3 align-middle text-right font-mono font-medium text-gray-900 whitespace-nowrap">
+                    <td className="px-4 py-3 align-middle text-left font-medium text-gray-900 whitespace-nowrap tabular-nums">
                       {aovFormatted}
                     </td>
                   </tr>
@@ -740,7 +821,7 @@ export function CampaignProgramSelectionStep2({
           className="h-10 px-5 text-sm font-semibold text-gray-700 border-gray-300 hover:bg-gray-50 flex items-center gap-2"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Step 1</span>
+          <span>Back to Campaigns</span>
         </Button>
 
         <div className="flex items-center gap-3">

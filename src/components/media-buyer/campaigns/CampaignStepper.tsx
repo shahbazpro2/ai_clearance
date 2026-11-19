@@ -18,37 +18,43 @@ const STEPS = [
 export function CampaignStepper({ currentStep, onStepClick }: CampaignStepperProps) {
   return (
     <div className="mb-8">
-      <div className="flex items-center justify-between max-w-2xl mx-auto relative px-2">
-        {/* Connecting Progress Line */}
-        <div className="absolute top-1/2 left-6 right-6 h-0.5 bg-gray-200 -translate-y-1/2 z-0">
-          <div
-            className="h-full bg-primary transition-all duration-300"
-            style={{
-              width: `${((Math.min(currentStep, 4) - 1) / (STEPS.length - 1)) * 100}%`,
-            }}
-          />
-        </div>
-
-        {STEPS.map((s) => {
+      <div className="grid grid-cols-4 max-w-2xl mx-auto">
+        {STEPS.map((s, index) => {
           const isCompleted = currentStep > s.step;
           const isActive = currentStep === s.step;
           const isPending = currentStep < s.step;
-          const canClick = onStepClick && isCompleted;
+          // Step 1 cannot be navigated back to once completed
+          const canClick = onStepClick && isCompleted && s.step !== 1;
+          const isLast = index === STEPS.length - 1;
 
           return (
             <div
               key={s.step}
               onClick={() => canClick && onStepClick(s.step)}
               className={cn(
-                "relative z-10 flex flex-col items-center select-none",
+                "relative flex flex-col items-center select-none",
                 canClick ? "cursor-pointer" : "cursor-default"
               )}
             >
+              {/* Connecting line to the next step */}
+              {!isLast && (
+                <div className="absolute top-[18px] left-1/2 w-full h-0.5 bg-gray-200 -translate-y-1/2 z-0">
+                  <div
+                    className={cn(
+                      "h-full bg-primary transition-all duration-300",
+                      isCompleted ? "w-full" : "w-0"
+                    )}
+                  />
+                </div>
+              )}
+
+              {/* Step Circle */}
               <div
                 className={cn(
-                  "w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-200 shadow-xs",
+                  "relative z-10 w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-200 shadow-xs",
                   isCompleted &&
-                    "bg-emerald-600 text-white hover:bg-emerald-700",
+                    "bg-emerald-600 text-white",
+                  isCompleted && canClick && "hover:bg-emerald-700",
                   isActive &&
                     "bg-primary text-white ring-4 ring-primary/20",
                   isPending &&
@@ -61,9 +67,11 @@ export function CampaignStepper({ currentStep, onStepClick }: CampaignStepperPro
                   <span>{s.step}</span>
                 )}
               </div>
+
+              {/* Step Label */}
               <span
                 className={cn(
-                  "text-xs mt-2 text-center whitespace-nowrap",
+                  "text-xs mt-2 text-center px-1 whitespace-nowrap",
                   isActive && "font-bold text-primary",
                   isCompleted && "font-semibold text-gray-800",
                   isPending && "font-medium text-gray-400"

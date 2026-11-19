@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { toast } from "react-toastify";
 import { useApi } from "use-hook-api";
@@ -40,53 +40,65 @@ export function CreateCampaignStep1({
   const [loadingBrands, setLoadingBrands] = useState(true);
 
   // APIs
-  const [callGetEligible] = useApi({ both: false, errMsg: false });
-  const [callGetSubmitted] = useApi({ both: false, errMsg: false });
   const [callCreateCampaign, { loading: isCreating }] = useApi({
     both: false,
     errMsg: false,
   });
 
   useEffect(() => {
-    let isMounted = true;
+    let isCancelled = false;
     setLoadingBrands(true);
 
-    // Fetch eligible brands (5.1)
-    callGetEligible(
-      fetchEligibleBrandsApi(),
-      (res: any) => {
-        if (!isMounted) return;
-        const list: EligibleBrand[] = res?.data ?? res ?? [];
-        if (Array.isArray(list)) {
-          setEligibleBrands(list);
-          if (list.length > 0 && !selectedBrandId) {
-            setSelectedBrandId(list[0].brand_id);
-          }
-        }
-      },
-      (err: any) => {
-        console.warn("Could not load eligible brands:", err);
-      }
-    );
+    const loadBrands = async () => {
+      try {
+        const [eligibleRes, submittedRes] = await Promise.allSettled([
+          fetchEligibleBrandsApi()(),
+          fetchSubmittedBrandsApi()(),
+        ]);
 
-    // Fetch submitted brands (to show pending brands disabled)
-    callGetSubmitted(
-      fetchSubmittedBrandsApi(),
-      (res: any) => {
-        if (!isMounted) return;
-        const list: BrandSubmission[] = res?.data ?? res ?? [];
-        if (Array.isArray(list)) {
-          setSubmittedBrands(list);
+        if (isCancelled) return;
+
+        if (eligibleRes.status === "fulfilled") {
+          const raw = eligibleRes.value?.data ?? eligibleRes.value;
+          const list: EligibleBrand[] = Array.isArray(raw?.data)
+            ? raw.data
+            : Array.isArray(raw)
+            ? raw
+            : [];
+          if (list.length > 0) {
+            setEligibleBrands(list);
+            setSelectedBrandId((prev) => prev || list[0].brand_id);
+          } else {
+            setEligibleBrands([]);
+          }
+        } else {
+          console.warn("Could not load eligible brands:", eligibleRes.reason);
         }
-        setLoadingBrands(false);
-      },
-      () => {
-        if (isMounted) setLoadingBrands(false);
+
+        if (submittedRes.status === "fulfilled") {
+          const raw = submittedRes.value?.data ?? submittedRes.value;
+          const list: BrandSubmission[] = Array.isArray(raw?.data)
+            ? raw.data
+            : Array.isArray(raw)
+            ? raw
+            : [];
+          setSubmittedBrands(list);
+        } else {
+          console.warn("Could not load submitted brands:", submittedRes.reason);
+        }
+      } catch (err) {
+        console.warn("Error fetching brands:", err);
+      } finally {
+        if (!isCancelled) {
+          setLoadingBrands(false);
+        }
       }
-    );
+    };
+
+    loadBrands();
 
     return () => {
-      isMounted = false;
+      isCancelled = true;
     };
   }, []);
 

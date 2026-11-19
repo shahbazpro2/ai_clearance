@@ -112,7 +112,7 @@ export function CampaignsDashboardTable({
 
         <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold text-amber-600 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
               Drafts (In-Progress)
             </p>
             <h3 className="text-2xl font-bold text-gray-900 mt-1">
@@ -126,7 +126,7 @@ export function CampaignsDashboardTable({
 
         <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold text-emerald-600 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
               Completed / Ready
             </p>
             <h3 className="text-2xl font-bold text-gray-900 mt-1">
@@ -226,8 +226,7 @@ export function CampaignsDashboardTable({
 
                     {/* Brand */}
                     <td className="px-6 py-4 align-middle whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-800 bg-gray-100 px-2.5 py-1 rounded-md border border-gray-200">
-                        <span className="w-2 h-2 rounded-full bg-primary" />
+                      <span className="inline-flex items-center text-xs font-semibold text-gray-800 bg-gray-100 px-2.5 py-1 rounded-md border border-gray-200">
                         {c.brand_name || c.brand_domain || "Brand"}
                       </span>
                     </td>
@@ -243,13 +242,11 @@ export function CampaignsDashboardTable({
                     {/* Status Badge */}
                     <td className="px-6 py-4 align-middle whitespace-nowrap">
                       {isDraft ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                           Draft
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           Completed
                         </span>
                       )}

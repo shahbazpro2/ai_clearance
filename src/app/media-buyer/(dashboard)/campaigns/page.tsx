@@ -8,14 +8,13 @@ import {
   fetchUserCampaignsApi,
   type CampaignRecord,
 } from "@/api/mediaBuyer";
-import { ProtectedRoute } from "@/components/common/ProtectedRoute";
 import { CampaignsDashboardTable } from "@/components/media-buyer/campaigns/CampaignsDashboardTable";
 import { CreateCampaignStep1 } from "@/components/media-buyer/campaigns/CreateCampaignStep1";
 import { CampaignProgramSelectionStep2 } from "@/components/media-buyer/campaigns/CampaignProgramSelectionStep2";
 import { CampaignStepper } from "@/components/media-buyer/campaigns/CampaignStepper";
 import { Button } from "@/components/ui/button";
 import { extractErrorMessage } from "@/lib/apiError";
-import { ArrowLeft, CheckCircle2, Sparkles } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Sliders } from "lucide-react";
 
 type CampaignView = "dashboard" | "step1" | "step2" | "step3";
 
@@ -47,7 +46,10 @@ function MediaBuyerCampaignsContent() {
   const callGetCampaignsRef = useRef(callGetCampaigns);
   callGetCampaignsRef.current = callGetCampaigns;
 
+  const lastFetchedPageRef = useRef<number | null>(null);
+
   const loadCampaigns = () => {
+    lastFetchedPageRef.current = page;
     callGetCampaignsRef.current(
       fetchUserCampaignsApi({ page, per_page: 25 }),
       (res: any) => {
@@ -67,16 +69,20 @@ function MediaBuyerCampaignsContent() {
   };
 
   useEffect(() => {
+    if (lastFetchedPageRef.current === page) return;
     loadCampaigns();
   }, [page]);
 
   // Handle direct navigation via URL query params if present
+  const initialNavDoneRef = useRef(false);
   useEffect(() => {
+    if (initialNavDoneRef.current) return;
     if (initialCampaignId) {
+      initialNavDoneRef.current = true;
       const found = campaigns.find((c) => c.id === initialCampaignId);
       if (found) {
         setActiveCampaign(found);
-        setView(initialStep === "1" ? "step1" : "step2");
+        setView(initialStep === "3" ? "step3" : "step2");
       } else {
         // Construct minimum active campaign record for direct continue
         setActiveCampaign({
@@ -86,7 +92,7 @@ function MediaBuyerCampaignsContent() {
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         });
-        setView(initialStep === "1" ? "step1" : "step2");
+        setView(initialStep === "3" ? "step3" : "step2");
       }
     }
   }, [initialCampaignId, initialStep, campaigns]);
@@ -107,8 +113,9 @@ function MediaBuyerCampaignsContent() {
     setView("step2");
   };
 
-  const handleBackToStep1 = () => {
-    setView("step1");
+  const handleBackFromStep2 = () => {
+    loadCampaigns();
+    setView("dashboard");
   };
 
   const handleSaveDraftAndExit = () => {
@@ -156,7 +163,7 @@ function MediaBuyerCampaignsContent() {
       {view === "step2" && activeCampaign && (
         <CampaignProgramSelectionStep2
           campaign={activeCampaign}
-          onBack={handleBackToStep1}
+          onBack={handleBackFromStep2}
           onSaveDraftAndExit={handleSaveDraftAndExit}
           onProceedToStep3={handleProceedToStep3}
         />
@@ -168,14 +175,13 @@ function MediaBuyerCampaignsContent() {
           <CampaignStepper
             currentStep={3}
             onStepClick={(s) => {
-              if (s === 1) setView("step1");
               if (s === 2) setView("step2");
             }}
           />
 
           <div className="bg-white rounded-xl border border-gray-200 shadow-xs p-8 text-center space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto border border-primary/20">
-              <Sparkles className="w-7 h-7" />
+              <Sliders className="w-7 h-7" />
             </div>
 
             <h2 className="text-xl font-bold text-gray-900">
@@ -216,10 +222,8 @@ function MediaBuyerCampaignsContent() {
 
 export default function MediaBuyerCampaignsPage() {
   return (
-    <ProtectedRoute requiredRole={["media_buyer_admin", "media_buyer_standard"]}>
-      <Suspense fallback={<div className="container mx-auto px-4 py-8">Loading campaigns...</div>}>
-        <MediaBuyerCampaignsContent />
-      </Suspense>
-    </ProtectedRoute>
+    <Suspense fallback={<div className="container mx-auto px-4 py-8">Loading campaigns...</div>}>
+      <MediaBuyerCampaignsContent />
+    </Suspense>
   );
 }
