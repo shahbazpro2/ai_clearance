@@ -121,12 +121,46 @@ export interface InsertFormat {
   [key: string]: any;
 }
 
+export type ArtworkStatus =
+  | "Not Uploaded"
+  | "Validating"
+  | "Validation Failed"
+  | "Awaiting approval"
+  | "Approved"
+  | "Processing Error"
+  | string;
+
+export interface PreflightError {
+  error_type?: string;
+  issue?: string;
+  title?: string;
+  message?: string;
+  description?: string;
+  [key: string]: any;
+}
+
+export interface ArtworkPreflightJob {
+  job_id: string;
+  insert_version_id?: string;
+  status: ArtworkStatus;
+  approval_pending?: boolean;
+  preflight_errors?: Array<PreflightError | string>;
+  fixed_file_url?: string | null;
+  artwork_public_url?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  [key: string]: any;
+}
+
 export interface InsertVersion {
   id: string;
   version_name: string;
   format: InsertFormat;
   inkjet_enabled: boolean;
   artwork_uploaded: boolean;
+  artwork_status?: ArtworkStatus;
+  preflight_job_id?: string | null;
+  approval_pending?: boolean;
   artwork_public_url?: string | null;
   created_at: string;
   updated_at: string;
@@ -135,6 +169,38 @@ export interface InsertVersion {
   csv_row_count?: number | null;
   csv_uploaded_at?: string | null;
   [key: string]: any;
+}
+
+export function normalizeArtworkStatus(version?: Partial<InsertVersion> | null): {
+  key: "not_uploaded" | "validating" | "failed" | "awaiting_approval" | "approved" | "error";
+  label: string;
+  actionLabel: string;
+} {
+  const raw = (version?.artwork_status || "").trim().toLowerCase();
+  if (raw === "validating" || raw === "in_progress") {
+    return { key: "validating", label: "Validating", actionLabel: "View Progress" };
+  }
+  if (raw.includes("fail") || raw.includes("failed")) {
+    return { key: "failed", label: "Validation Failed", actionLabel: "View Issues" };
+  }
+  if (
+    raw.includes("awaiting") ||
+    raw === "awaiting_approval" ||
+    raw === "review" ||
+    Boolean(version?.approval_pending)
+  ) {
+    return { key: "awaiting_approval", label: "Awaiting Approval", actionLabel: "Review Artwork" };
+  }
+  if (
+    raw === "approved" ||
+    (raw === "" && Boolean(version?.artwork_uploaded) && Boolean(version?.artwork_public_url))
+  ) {
+    return { key: "approved", label: "Approved", actionLabel: "View Artwork" };
+  }
+  if (raw.includes("error")) {
+    return { key: "error", label: "Processing Error", actionLabel: "View Error" };
+  }
+  return { key: "not_uploaded", label: "Not Uploaded", actionLabel: "Upload Artwork" };
 }
 
 // 4.1 Get Insert Formats
@@ -192,6 +258,30 @@ export const uploadInkjetCsvApi = (
     `/media-buyer/insert-versions/${insertVersionId}/inkjet-csv`,
     "post",
     formData
+  );
+};
+
+// 4.6 Get Artwork Preflight Job
+export const fetchArtworkPreflightJobApi = (jobId: string) => {
+  return universalApi(
+    `/media-buyer/artwork-preflight-jobs?job_id=${encodeURIComponent(jobId)}`,
+    "get"
+  );
+};
+
+// 4.7 Approve Artwork Preflight Job
+export const approveArtworkPreflightJobApi = (jobId: string) => {
+  return responseApi(
+    `/media-buyer/artwork-preflight-jobs/approve?job_id=${encodeURIComponent(jobId)}`,
+    "post"
+  );
+};
+
+// 4.8 Get Fixed Artwork PDF URL
+export const fetchFixedArtworkPdfUrlApi = (jobId: string) => {
+  return universalApi(
+    `/media-buyer/artwork-preflight-jobs/fixed-pdf-url?job_id=${encodeURIComponent(jobId)}`,
+    "get"
   );
 };
 
