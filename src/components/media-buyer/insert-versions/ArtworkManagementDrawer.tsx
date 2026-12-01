@@ -158,7 +158,9 @@ export function ArtworkManagementDrawer({
   // Expanded PDF Preview Modal
   const [expandedPdfUrl, setExpandedPdfUrl] = useState<string | null>(null);
   const [expandedPdfFile, setExpandedPdfFile] = useState<File | null>(null);
+  const [expandedPdfJobId, setExpandedPdfJobId] = useState<string | null>(null);
   const [expandedPdfTitle, setExpandedPdfTitle] = useState<string>("");
+  const [pdfRefreshKey, setPdfRefreshKey] = useState<number>(0);
 
   // Confirmation Modal for replacing artwork before approval
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
@@ -318,103 +320,8 @@ export function ArtworkManagementDrawer({
     };
   }, [open, version?.id, activeStep, subView, jobId]);
 
-  // Load job details and PDF preview URL from /media-buyer/artwork-preflight-jobs?job_id=... when in review or approved step
-  useEffect(() => {
-    if (!open || !version || (activeStep !== "review" && activeStep !== "approved")) {
-      setJobLoading(false);
-      return;
-    }
-
-    // Immediately ensure any existing PDF URL is displayed without blocking
-    const immediateUrl =
-      extractPdfUrlFromJob(jobData) ||
-      getInitialPdfUrl(version) ||
-      fileObjectUrl ||
-      null;
-
-    if (immediateUrl) {
-      setProcessedPdfUrl(immediateUrl);
-      setJobLoading(false);
-    }
-
-    const currentJobId = version.preflight_job_id || jobId;
-    if (!currentJobId) {
-      setJobLoading(false);
-      return;
-    }
-
-    let isCancelled = false;
-    // Show loading if we don't have a URL or local file yet
-    if (!immediateUrl && !selectedFile) {
-      setJobLoading(true);
-    }
-
-    const loadJobDetails = async () => {
-      try {
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Timeout")), 12000)
-        );
-
-        const apiFn = fetchArtworkPreflightJobApi(currentJobId);
-        const res: any = await Promise.race([apiFn(), timeoutPromise]).catch(() => null);
-        if (isCancelled) return;
-
-        let foundUrl: string | null = null;
-        if (res && !res.error) {
-          const data = extractJobPayload(res);
-          if (data) setJobData(data);
-          foundUrl = extractPdfUrlFromJob(data, res);
-        }
-
-        // Fallback to fetchFixedArtworkPdfUrlApi (4.8) only if preflight job didn't return a URL
-        if (!foundUrl) {
-          try {
-            const fixedApi = fetchFixedArtworkPdfUrlApi(currentJobId);
-            const fixedRes: any = await Promise.race([
-              fixedApi(),
-              new Promise((_, reject) =>
-                setTimeout(() => reject(new Error("Timeout")), 6000)
-              ),
-            ]).catch(() => null);
-
-            if (!isCancelled && fixedRes && !fixedRes.error) {
-              foundUrl = extractPdfUrlFromJob(fixedRes?.data ?? fixedRes, fixedRes);
-            }
-          } catch {}
-        }
-
-        if (!isCancelled) {
-          if (foundUrl) {
-            setProcessedPdfUrl(foundUrl);
-          } else {
-            const fallback =
-              getInitialPdfUrl(version) || fileObjectUrl || null;
-            if (fallback) {
-              setProcessedPdfUrl(fallback);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("Could not load preflight job details:", err);
-        if (!isCancelled) {
-          const fallback = getInitialPdfUrl(version) || fileObjectUrl || null;
-          if (fallback) {
-            setProcessedPdfUrl(fallback);
-          }
-        }
-      } finally {
-        if (!isCancelled) {
-          setJobLoading(false);
-        }
-      }
-    };
-
-    loadJobDetails();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [open, version?.id, version?.preflight_job_id, activeStep, jobId, version?.artwork_public_url, fileObjectUrl, selectedFile]);
+  // PDF preview for review/approved steps is resolved server-side via /api/pdf-preview?job_id=...
+  // No duplicate client-side fetchArtworkPreflightJobApi call is needed here.
 
   // Handle local file selection with validations (E.1)
   const validateAndSetFile = (file: File | null) => {
@@ -1068,31 +975,33 @@ export function ArtworkManagementDrawer({
 
                 {/* PDF Viewer Container */}
                 {(() => {
+                  const activeJobId = version?.preflight_job_id || jobId;
                   const resolvedPdfUrl = resolvePdfUrl(processedPdfUrl);
-                  const hasPreview = Boolean(selectedFile || resolvedPdfUrl);
-
-                  if (jobLoading && !hasPreview) {
-                    return (
-                      <div className="h-[420px] rounded-xl border border-gray-200 bg-white flex flex-col items-center justify-center gap-2 text-gray-400 shadow-xs">
-                        <LoadingSpinner size="lg" />
-                        <span className="text-xs font-medium">Loading processed PDF...</span>
-                      </div>
-                    );
-                  }
+                  const hasPreview = Boolean(selectedFile || activeJobId || resolvedPdfUrl);
 
                   if (hasPreview) {
                     return (
                       <PdfPreview
                         file={selectedFile}
-                        url={resolvedPdfUrl}
+                        jobId={selectedFile ? null : activeJobId}
+                        url={selectedFile || activeJobId ? null : resolvedPdfUrl}
+                        refreshKey={pdfRefreshKey}
                         title={version?.version_name ? `${version.version_name} - Processed Artwork` : "Processed Artwork"}
                         height={450}
                         onExpand={() => {
                           setExpandedPdfFile(selectedFile);
-                          setExpandedPdfUrl(resolvedPdfUrl);
+                          setExpandedPdfJobId(selectedFile ? null : activeJobId);
+                          setExpandedPdfUrl(selectedFile || activeJobId ? null : resolvedPdfUrl);
                           setExpandedPdfTitle(version?.version_name ? `${version.version_name} - Processed Artwork` : "Processed Artwork");
                         }}
-                        onRefresh={handleRefreshFixedUrl}
+                        onRefresh={() => {
+                          if (activeJobId) {
+                            setPdfRefreshKey((k) => k + 1);
+                            toast.info("Refreshing artwork PDF preview...");
+                          } else {
+                            handleRefreshFixedUrl();
+                          }
+                        }}
                         isRefreshing={isRefreshingUrl}
                       />
                     );
@@ -1178,21 +1087,25 @@ export function ArtworkManagementDrawer({
 
                 {/* Approved PDF Preview Frame */}
                 {(() => {
+                  const activeJobId = version?.preflight_job_id || jobId;
                   const approvedUrl =
                     version?.artwork_public_url ||
                     processedPdfUrl ||
                     jobData?.fixed_file_url ||
                     getInitialPdfUrl(version);
 
-                  if (approvedUrl) {
+                  if (activeJobId || approvedUrl) {
                     return (
                       <PdfPreview
-                        url={approvedUrl}
+                        jobId={activeJobId}
+                        url={activeJobId ? null : approvedUrl}
+                        refreshKey={pdfRefreshKey}
                         title={version?.version_name ? `${version.version_name} - Approved Artwork` : "Approved Artwork"}
                         height={450}
                         onExpand={() => {
                           setExpandedPdfFile(null);
-                          setExpandedPdfUrl(approvedUrl);
+                          setExpandedPdfJobId(activeJobId);
+                          setExpandedPdfUrl(activeJobId ? null : approvedUrl);
                           setExpandedPdfTitle(version?.version_name ? `${version.version_name} - Approved Artwork` : "Approved Artwork");
                         }}
                       />
@@ -1358,11 +1271,12 @@ export function ArtworkManagementDrawer({
 
       {/* Enlarged PDF Preview Dialog (E.2, I.1) */}
       <Dialog
-        open={Boolean(expandedPdfUrl || expandedPdfFile)}
+        open={Boolean(expandedPdfUrl || expandedPdfFile || expandedPdfJobId)}
         onOpenChange={(isOpen) => {
           if (!isOpen) {
             setExpandedPdfUrl(null);
             setExpandedPdfFile(null);
+            setExpandedPdfJobId(null);
           }
         }}
       >
@@ -1375,6 +1289,7 @@ export function ArtworkManagementDrawer({
           <div className="flex-1 w-full h-full min-h-0 pt-2">
             <PdfPreview
               file={expandedPdfFile}
+              jobId={expandedPdfJobId}
               url={expandedPdfUrl}
               title={expandedPdfTitle || "Artwork PDF Preview"}
               height="100%"

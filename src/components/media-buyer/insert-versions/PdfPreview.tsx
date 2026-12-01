@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 export interface PdfPreviewProps {
   file?: File | null;
   url?: string | null;
+  jobId?: string | null;
+  refreshKey?: number;
   title?: string;
   className?: string;
   height?: number | string;
@@ -45,6 +47,8 @@ export const resolvePdfUrl = (url?: string | null): string | null => {
 export function PdfPreview({
   file,
   url,
+  jobId,
+  refreshKey = 0,
   title = "Artwork PDF",
   className,
   height = 450,
@@ -69,7 +73,7 @@ export function PdfPreview({
       activeBlobUrlRef.current = null;
     }
 
-    if (!file && !url) {
+    if (!file && !jobId && !url) {
       setIframeSrc(null);
       setLoading(false);
       setError("No PDF document available.");
@@ -99,7 +103,24 @@ export function PdfPreview({
       };
     }
 
-    // Case 2: Remote/Relative URL provided (Step 3 Review or Approved)
+    const cacheBust = refreshKey ? `&_t=${refreshKey}` : "";
+
+    // Case 2: Preflight Job ID provided — resolve and stream PDF server-side in one request
+    if (jobId) {
+      const proxyUrl = `/api/pdf-preview?job_id=${encodeURIComponent(jobId)}&filename=${encodeURIComponent(title)}${cacheBust}`;
+      setIframeSrc(proxyUrl);
+
+      const safetyTimer = setTimeout(() => {
+        if (!isCancelled) setLoading(false);
+      }, 20000);
+
+      return () => {
+        isCancelled = true;
+        clearTimeout(safetyTimer);
+      };
+    }
+
+    // Case 3: Remote/Relative URL provided
     const resolved = resolvePdfUrl(url);
     if (!resolved) {
       setLoading(false);
@@ -116,7 +137,7 @@ export function PdfPreview({
 
     // Route remote http/https PDFs through the Next.js server-side proxy
     // to avoid CORS restrictions and force Content-Disposition: inline
-    const proxyUrl = `/api/pdf-preview?url=${encodeURIComponent(resolved)}&filename=${encodeURIComponent(title)}`;
+    const proxyUrl = `/api/pdf-preview?url=${encodeURIComponent(resolved)}&filename=${encodeURIComponent(title)}${cacheBust}`;
     setIframeSrc(proxyUrl);
 
     // Safety timeout in case the browser PDF viewer suppresses iframe onLoad
@@ -130,7 +151,7 @@ export function PdfPreview({
       isCancelled = true;
       clearTimeout(safetyTimer);
     };
-  }, [file, url, title]);
+  }, [file, url, jobId, refreshKey, title]);
 
   // Clean up blob URL on component unmount
   useEffect(() => {
@@ -157,6 +178,12 @@ export function PdfPreview({
       a.download = file.name || `${title}.pdf`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } else if (jobId) {
+      const a = document.createElement("a");
+      a.href = `/api/pdf-preview?job_id=${encodeURIComponent(jobId)}&filename=${encodeURIComponent(title)}&download=1`;
+      a.download = `${title.replace(/\s+/g, "_")}.pdf`;
+      a.target = "_blank";
+      a.click();
     } else {
       const resolved = resolvePdfUrl(url);
       const targetUrl =
