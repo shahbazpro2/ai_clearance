@@ -114,40 +114,23 @@ export function PdfPreview({
       return;
     }
 
-    // Convert URL to an in-memory application/pdf blob.
-    // This strips any server "Content-Disposition: attachment" header,
-    // which prevents the browser from downloading the file instead of displaying it!
-    const fetchPdfAsInlineBlob = async () => {
-      try {
-        const res = await fetch(resolved, { mode: "cors" });
-        if (!res.ok) {
-          throw new Error(`Server returned HTTP ${res.status}`);
-        }
-        const arrayBuffer = await res.arrayBuffer();
-        if (isCancelled) return;
+    // Route remote http/https PDFs through the Next.js server-side proxy
+    // to avoid CORS restrictions and force Content-Disposition: inline
+    const proxyUrl = `/api/pdf-preview?url=${encodeURIComponent(resolved)}&filename=${encodeURIComponent(title)}`;
+    setIframeSrc(proxyUrl);
 
-        const inlineBlob = new Blob([arrayBuffer], { type: "application/pdf" });
-        const inlineBlobUrl = URL.createObjectURL(inlineBlob);
-        activeBlobUrlRef.current = inlineBlobUrl;
-
-        setIframeSrc(inlineBlobUrl);
+    // Safety timeout in case the browser PDF viewer suppresses iframe onLoad
+    const safetyTimer = setTimeout(() => {
+      if (!isCancelled) {
         setLoading(false);
-      } catch (err) {
-        // Fallback to direct resolved URL if fetch has CORS issue
-        console.warn("Could not fetch PDF as inline blob (falling back to direct URL):", err);
-        if (!isCancelled) {
-          setIframeSrc(resolved);
-          setLoading(false);
-        }
       }
-    };
-
-    fetchPdfAsInlineBlob();
+    }, 20000);
 
     return () => {
       isCancelled = true;
+      clearTimeout(safetyTimer);
     };
-  }, [file, url]);
+  }, [file, url, title]);
 
   // Clean up blob URL on component unmount
   useEffect(() => {
@@ -175,7 +158,11 @@ export function PdfPreview({
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     } else {
-      const targetUrl = iframeSrc || resolvePdfUrl(url);
+      const resolved = resolvePdfUrl(url);
+      const targetUrl =
+        resolved && (resolved.startsWith("http://") || resolved.startsWith("https://"))
+          ? `/api/pdf-preview?url=${encodeURIComponent(resolved)}&filename=${encodeURIComponent(title)}&download=1`
+          : iframeSrc || resolved;
       if (targetUrl) {
         const a = document.createElement("a");
         a.href = targetUrl;
@@ -264,9 +251,12 @@ export function PdfPreview({
         style={{ minHeight: typeof height === "number" ? `${height}px` : height }}
       >
         {loading && (
-          <div className="flex flex-col items-center justify-center gap-2 text-gray-400 py-16">
+          <div className="absolute inset-0 z-10 bg-neutral-100/95 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2.5 text-gray-500">
             <LoadingSpinner size="lg" />
-            <span className="text-xs font-medium">Loading PDF preview...</span>
+            <div className="text-center space-y-0.5">
+              <p className="text-xs font-semibold text-gray-700">Loading PDF preview...</p>
+              <p className="text-[11px] text-gray-400">Rendering document, please wait</p>
+            </div>
           </div>
         )}
 
@@ -294,12 +284,21 @@ export function PdfPreview({
           </div>
         )}
 
-        {/* Embedded PDF iframe */}
-        {!loading && iframeSrc && (
+        {/* Embedded PDF iframe (kept mounted so onLoad fires) */}
+        {iframeSrc && !error && (
           <iframe
+            key={iframeSrc}
             src={`${iframeSrc}#toolbar=1&navpanes=0&scrollbar=1`}
             title={title}
-            className="w-full h-full border-none bg-white"
+            onLoad={() => setLoading(false)}
+            onError={() => {
+              setLoading(false);
+              setError("Failed to load PDF preview.");
+            }}
+            className={cn(
+              "w-full h-full border-none bg-white transition-opacity duration-200",
+              loading ? "opacity-0" : "opacity-100"
+            )}
             style={{ minHeight: typeof height === "number" ? `${height}px` : height }}
           />
         )}

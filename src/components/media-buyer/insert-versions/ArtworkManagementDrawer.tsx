@@ -76,13 +76,62 @@ const WORKFLOW_STEPS: { step: DrawerStep; label: string }[] = [
 const getInitialPdfUrl = (v?: InsertVersion | null): string | null => {
   if (!v) return null;
   return (
+    v.fixed_file_url ||
+    v.fixed_pdf_url ||
     v.artwork_public_url ||
     v.artwork_url ||
-    v.fixed_file_url ||
     v.file_url ||
     v.url ||
     null
   );
+};
+
+// Helper to unwrap preflight job payload from various API response shapes
+const extractJobPayload = (res: any): ArtworkPreflightJob | null => {
+  if (!res || res.error) return null;
+  let candidate = res?.data ?? res?.fullRes ?? res;
+  if (Array.isArray(candidate)) {
+    candidate = candidate[0] ?? null;
+  }
+  if (candidate && typeof candidate === "object") {
+    if (candidate.job && typeof candidate.job === "object") return candidate.job;
+    if (candidate.preflight_job && typeof candidate.preflight_job === "object")
+      return candidate.preflight_job;
+    if (candidate.result && typeof candidate.result === "object") return candidate.result;
+  }
+  return candidate && typeof candidate === "object" ? candidate : null;
+};
+
+// Helper to extract PDF preview URL from preflight job object or raw response
+const extractPdfUrlFromJob = (data: any, rawRes?: any): string | null => {
+  const sources = [data, rawRes?.data, rawRes?.fullRes, rawRes].filter(
+    (s) => s && typeof s === "object"
+  );
+  const urlKeys = [
+    "fixed_file_url",
+    "fixed_pdf_url",
+    "fixed_file_public_url",
+    "processed_file_url",
+    "processed_pdf_url",
+    "preview_url",
+    "pdf_url",
+    "artwork_public_url",
+    "artwork_url",
+    "signed_url",
+    "download_url",
+    "output_url",
+    "file_url",
+    "url",
+  ];
+  for (const src of sources) {
+    for (const key of urlKeys) {
+      const val = src[key];
+      if (typeof val === "string" && val.trim().length > 0) {
+        return val.trim();
+      }
+    }
+  }
+  return null;
 };
 
 
@@ -165,7 +214,9 @@ export function ArtworkManagementDrawer({
       setSelectedFile(null);
       setSafeFileObjectUrl(null);
       setFileError(null);
+      setJobId(null);
       setJobData(null);
+      setProcessedPdfUrl(null);
       setApprovalConfirmed(false);
       setJobLoading(false);
       return;
@@ -174,12 +225,11 @@ export function ArtworkManagementDrawer({
     const statusInfo = normalizeArtworkStatus(version);
     const existingJobId = version.preflight_job_id || null;
     setJobId(existingJobId);
+    setJobData(null);
 
-    // Seed preview URL immediately from any known source on the version
+    // Seed preview URL immediately from any known source on the version (or clear stale URL)
     const existingUrl = getInitialPdfUrl(version) || fileObjectUrl || null;
-    if (existingUrl) {
-      setProcessedPdfUrl(existingUrl);
-    }
+    setProcessedPdfUrl(existingUrl);
 
     if (initialMode === "upload") {
       setActiveStep("upload");
@@ -220,8 +270,8 @@ export function ArtworkManagementDrawer({
         if (!isMounted) return;
 
         if (res && !res.error) {
-          const data: ArtworkPreflightJob = res?.data ?? res;
-          setJobData(data);
+          const data = extractJobPayload(res);
+          if (data) setJobData(data);
 
           const status = (data?.status || "").toLowerCase();
           if (
@@ -233,8 +283,7 @@ export function ArtworkManagementDrawer({
             setActiveStep("review");
             setSubView("default");
             const newUrl =
-              data.fixed_file_url ||
-              data.artwork_public_url ||
+              extractPdfUrlFromJob(data, res) ||
               getInitialPdfUrl(version) ||
               fileObjectUrl;
             if (newUrl) setProcessedPdfUrl(newUrl);
@@ -269,17 +318,16 @@ export function ArtworkManagementDrawer({
     };
   }, [open, version?.id, activeStep, subView, jobId]);
 
-  // Load job details and ensure PDF preview URL is ready when in review step
+  // Load job details and PDF preview URL from /media-buyer/artwork-preflight-jobs?job_id=... when in review or approved step
   useEffect(() => {
-    if (!open || !version || activeStep !== "review") {
+    if (!open || !version || (activeStep !== "review" && activeStep !== "approved")) {
       setJobLoading(false);
       return;
     }
 
-    // Immediately ensure existing PDF URL is displayed without blocking
+    // Immediately ensure any existing PDF URL is displayed without blocking
     const immediateUrl =
-      jobData?.fixed_file_url ||
-      jobData?.artwork_public_url ||
+      extractPdfUrlFromJob(jobData) ||
       getInitialPdfUrl(version) ||
       fileObjectUrl ||
       null;
@@ -289,14 +337,14 @@ export function ArtworkManagementDrawer({
       setJobLoading(false);
     }
 
-    const currentJobId = jobId || version.preflight_job_id;
+    const currentJobId = version.preflight_job_id || jobId;
     if (!currentJobId) {
       setJobLoading(false);
       return;
     }
 
     let isCancelled = false;
-    // Only show loading if we don't even have a URL or local file yet
+    // Show loading if we don't have a URL or local file yet
     if (!immediateUrl && !selectedFile) {
       setJobLoading(true);
     }
@@ -304,7 +352,7 @@ export function ArtworkManagementDrawer({
     const loadJobDetails = async () => {
       try {
         const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Timeout")), 4000)
+          setTimeout(() => reject(new Error("Timeout")), 12000)
         );
 
         const apiFn = fetchArtworkPreflightJobApi(currentJobId);
@@ -313,34 +361,24 @@ export function ArtworkManagementDrawer({
 
         let foundUrl: string | null = null;
         if (res && !res.error) {
-          const data: ArtworkPreflightJob = res?.data ?? res;
-          setJobData(data);
-          foundUrl =
-            data.fixed_file_url ||
-            data.artwork_public_url ||
-            data.file_url ||
-            data.url ||
-            null;
+          const data = extractJobPayload(res);
+          if (data) setJobData(data);
+          foundUrl = extractPdfUrlFromJob(data, res);
         }
 
-        // If not found in preflight job, try fetchFixedArtworkPdfUrlApi (4.8)
+        // Fallback to fetchFixedArtworkPdfUrlApi (4.8) only if preflight job didn't return a URL
         if (!foundUrl) {
           try {
             const fixedApi = fetchFixedArtworkPdfUrlApi(currentJobId);
             const fixedRes: any = await Promise.race([
               fixedApi(),
               new Promise((_, reject) =>
-                setTimeout(() => reject(new Error("Timeout")), 3000)
+                setTimeout(() => reject(new Error("Timeout")), 6000)
               ),
             ]).catch(() => null);
 
             if (!isCancelled && fixedRes && !fixedRes.error) {
-              foundUrl =
-                fixedRes?.data?.fixed_file_url ||
-                fixedRes?.data?.url ||
-                fixedRes?.fixed_file_url ||
-                fixedRes?.url ||
-                null;
+              foundUrl = extractPdfUrlFromJob(fixedRes?.data ?? fixedRes, fixedRes);
             }
           } catch {}
         }
@@ -376,7 +414,7 @@ export function ArtworkManagementDrawer({
     return () => {
       isCancelled = true;
     };
-  }, [open, version?.id, activeStep, jobId, version?.artwork_public_url, fileObjectUrl, selectedFile]);
+  }, [open, version?.id, version?.preflight_job_id, activeStep, jobId, version?.artwork_public_url, fileObjectUrl, selectedFile]);
 
   // Handle local file selection with validations (E.1)
   const validateAndSetFile = (file: File | null) => {
@@ -532,9 +570,9 @@ export function ArtworkManagementDrawer({
     );
   };
 
-  // Refresh expired fixed URL (4.8)
+  // Refresh PDF URL from preflight job API (4.6) with fallback to 4.8
   const handleRefreshFixedUrl = async () => {
-    const currentJobId = jobId || version?.preflight_job_id;
+    const currentJobId = version?.preflight_job_id || jobId;
     const fallbackUrl = getInitialPdfUrl(version) || fileObjectUrl;
 
     if (!currentJobId) {
@@ -547,9 +585,16 @@ export function ArtworkManagementDrawer({
 
     setIsRefreshingUrl(true);
     try {
-      const apiFn = fetchFixedArtworkPdfUrlApi(currentJobId);
-      const res = await apiFn();
-      const url = res?.data?.fixed_file_url ?? res?.fixed_file_url ?? res?.url;
+      const jobRes = await fetchArtworkPreflightJobApi(currentJobId)();
+      const jobPayload = extractJobPayload(jobRes);
+      if (jobPayload) setJobData(jobPayload);
+      let url = extractPdfUrlFromJob(jobPayload, jobRes);
+
+      if (!url) {
+        const fixedRes = await fetchFixedArtworkPdfUrlApi(currentJobId)();
+        url = extractPdfUrlFromJob(fixedRes?.data ?? fixedRes, fixedRes);
+      }
+
       if (url) {
         setProcessedPdfUrl(url);
         toast.success("Artwork PDF URL refreshed successfully.");
