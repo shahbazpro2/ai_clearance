@@ -142,9 +142,11 @@ export interface PreflightError {
 export interface ArtworkPreflightJob {
   job_id: string;
   insert_version_id?: string;
-  status: ArtworkStatus;
+  status?: ArtworkStatus;
+  artwork_status?: ArtworkStatus;
   approval_pending?: boolean;
   preflight_errors?: Array<PreflightError | string>;
+  error_message?: string | null;
   fixed_file_url?: string | null;
   artwork_public_url?: string | null;
   created_at?: string;

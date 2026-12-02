@@ -64,11 +64,11 @@ export function InsertVersionsTable({
   const formatOptions = useMemo(() => {
     const map = new Map<string, string>();
     formats.forEach((f) => {
-      if (f.id && f.name) map.set(f.id, f.name);
+      if (f.id && f.format_name) map.set(f.id, f.format_name);
     });
     versions.forEach((v) => {
-      if (v.format?.id && v.format?.name) {
-        map.set(v.format.id, v.format.name);
+      if (v?.id && v?.format_name) {
+        map.set(v.id, v.format_name);
       }
     });
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
@@ -91,8 +91,8 @@ export function InsertVersionsTable({
 
       // 3. Filter by Insert Format
       if (formatFilter !== "ALL") {
-        const formatId = item.insert_format_id || item.format?.id;
-        const formatName = item.format?.name;
+        const formatId = item.insert_format_id || item?.id;
+        const formatName = item?.format_name;
         if (formatId !== formatFilter && formatName !== formatFilter) return false;
       }
 
@@ -326,7 +326,7 @@ export function InsertVersionsTable({
 
                   {/* Format Name */}
                   <td className="px-4 py-3.5 align-middle text-gray-700 whitespace-nowrap">
-                    {item.format?.name || "Standard Insert"}
+                    {item?.format_name || "-"}
                   </td>
 
                   {/* Inkjet Enabled */}

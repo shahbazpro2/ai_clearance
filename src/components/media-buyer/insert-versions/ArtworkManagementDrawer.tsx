@@ -256,12 +256,30 @@ export function ArtworkManagementDrawer({
 
   // Poll individual job status when in "validate" step and drawer is open
   useEffect(() => {
-    if (!open || !version || activeStep !== "validate" || subView === "issues") {
+    if (!open || !version || activeStep !== "validate") {
       return;
     }
 
-    const currentJobId = jobId || version.preflight_job_id;
+    const currentJobId = version.preflight_job_id || jobId;
     if (!currentJobId) return;
+
+    // If opened directly into "issues" view and we haven't loaded jobData yet, fetch once
+    if (subView === "issues") {
+      if (jobData) return;
+      let isMounted = true;
+      fetchArtworkPreflightJobApi(currentJobId)()
+        .then((res) => {
+          if (!isMounted) return;
+          const data = extractJobPayload(res);
+          if (data) setJobData(data);
+        })
+        .catch((err) => {
+          console.warn("Could not load preflight job issues:", err);
+        });
+      return () => {
+        isMounted = false;
+      };
+    }
 
     let isMounted = true;
 
@@ -275,7 +293,7 @@ export function ArtworkManagementDrawer({
           const data = extractJobPayload(res);
           if (data) setJobData(data);
 
-          const status = (data?.status || "").toLowerCase();
+          const status = (data?.artwork_status || data?.status || "").toLowerCase();
           if (
             status.includes("awaiting") ||
             status === "awaiting_approval" ||
@@ -318,7 +336,7 @@ export function ArtworkManagementDrawer({
       isMounted = false;
       clearInterval(interval);
     };
-  }, [open, version?.id, activeStep, subView, jobId]);
+  }, [open, version?.id, version?.preflight_job_id, activeStep, subView, jobId]);
 
   // PDF preview for review/approved steps is resolved server-side via /api/pdf-preview?job_id=...
   // No duplicate client-side fetchArtworkPreflightJobApi call is needed here.
@@ -554,6 +572,10 @@ export function ArtworkManagementDrawer({
   const preflightErrorsList: PreflightError[] = useMemo(() => {
     const raw = jobData?.preflight_errors || version?.preflight_errors || [];
     if (!Array.isArray(raw) || raw.length === 0) {
+      const errorMsg = jobData?.error_message || version?.error_message;
+      if (typeof errorMsg === "string" && errorMsg.trim().length > 0) {
+        return [{ error_type: "Validation Error", description: errorMsg.trim() }];
+      }
       return [
         {
           error_type: "Insufficient Bleed",
