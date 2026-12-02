@@ -64,16 +64,28 @@ export function InsertVersionsTable({
 
   // Derive unique format names for filter dropdown
   const formatOptions = useMemo(() => {
-    const map = new Map<string, string>();
+    const map = new Map<string, { id: string; name: string }>();
+    const seenNames = new Set<string>();
+
+    const addFormat = (id?: string, name?: string) => {
+      const cleanName = (name || "").trim();
+      if (!cleanName) return;
+      const nameKey = cleanName.toLowerCase();
+      if (seenNames.has(nameKey)) return;
+      seenNames.add(nameKey);
+      const optionId = id || cleanName;
+      map.set(optionId, { id: optionId, name: cleanName });
+    };
+
     formats.forEach((f) => {
-      if (f.id && f.format_name) map.set(f.id, f.format_name);
+      addFormat(f.id, f.format_name);
     });
+
     versions.forEach((v) => {
-      if (v?.id && v?.format_name) {
-        map.set(v.id, v.format_name);
-      }
+      addFormat(v?.insert_format_id || v?.format?.id, v?.format_name);
     });
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+
+    return Array.from(map.values());
   }, [formats, versions]);
 
   const filteredVersions = useMemo(() => {
@@ -93,7 +105,7 @@ export function InsertVersionsTable({
 
       // 3. Filter by Insert Format
       if (formatFilter !== "ALL") {
-        const formatId = item.insert_format_id || item?.id;
+        const formatId = item.insert_format_id || item.format?.id;
         const formatName = item?.format_name;
         if (formatId !== formatFilter && formatName !== formatFilter) return false;
       }
@@ -172,6 +184,19 @@ export function InsertVersionsTable({
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-auto">
+            {/* Reset Filters Button */}
+            {hasActiveFilters && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleResetFilters}
+                className="h-8 px-2.5 text-xs font-medium text-gray-600 hover:text-gray-900 border-gray-300"
+              >
+                <X className="h-3.5 w-3.5 mr-1 text-gray-500" />
+                Reset Filters
+              </Button>
+            )}
+
             {/* Manual Refresh Button */}
             {onManualRefresh && (
               <Button
@@ -256,32 +281,20 @@ export function InsertVersionsTable({
               ))}
             </select>
           </div>
-
-          {/* Reset Filters */}
-          {hasActiveFilters && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleResetFilters}
-              className="h-8 px-2 text-xs text-gray-500 hover:text-gray-800"
-            >
-              Reset
-            </Button>
-          )}
         </div>
       </div>
 
       {/* Table Body */}
-      <div className="overflow-x-auto w-full">
-        <table className="w-full min-w-[920px] text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+      <div className="w-full overflow-auto max-h-[65vh]">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 z-10 bg-gray-50 border-b border-gray-200 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
             <tr>
-              <th className="px-4 py-3 whitespace-nowrap">Version Name</th>
-              <th className="px-4 py-3 whitespace-nowrap">Format Name</th>
-              <th className="px-4 py-3 whitespace-nowrap">Inkjet Enabled</th>
-              <th className="px-4 py-3 whitespace-nowrap">Artwork Status</th>
-              <th className="px-4 py-3 whitespace-nowrap">Created At</th>
-              <th className="px-4 py-3 whitespace-nowrap text-right">Actions</th>
+              <th className="px-3.5 py-3 whitespace-nowrap">Version Name</th>
+              <th className="px-3.5 py-3 whitespace-nowrap">Format Name</th>
+              <th className="px-3.5 py-3 whitespace-nowrap">Inkjet</th>
+              <th className="px-3.5 py-3 whitespace-nowrap">Artwork Status</th>
+              <th className="px-3.5 py-3 whitespace-nowrap">Created At</th>
+              <th className="px-3.5 py-3 whitespace-nowrap text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -324,17 +337,23 @@ export function InsertVersionsTable({
                   className="border-t border-gray-100 hover:bg-gray-50/60 transition-colors"
                 >
                   {/* Version Name */}
-                  <td className="px-4 py-3.5 align-middle font-semibold text-gray-900 whitespace-nowrap">
+                  <td
+                    className="px-3.5 py-3 align-middle font-semibold text-gray-900 max-w-[220px] truncate"
+                    title={item.version_name}
+                  >
                     {item.version_name}
                   </td>
 
                   {/* Format Name */}
-                  <td className="px-4 py-3.5 align-middle text-gray-700 whitespace-nowrap">
+                  <td
+                    className="px-3.5 py-3 align-middle text-gray-700 max-w-[160px] truncate"
+                    title={item?.format_name || "-"}
+                  >
                     {item?.format_name || "-"}
                   </td>
 
                   {/* Inkjet Enabled */}
-                  <td className="px-4 py-3.5 align-middle whitespace-nowrap">
+                  <td className="px-3.5 py-3 align-middle whitespace-nowrap">
                     {isInkjet ? (
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
                         <CheckCircle2 className="h-3 w-3 text-emerald-600" />
@@ -348,17 +367,17 @@ export function InsertVersionsTable({
                   </td>
 
                   {/* Artwork Status */}
-                  <td className="px-4 py-3.5 align-middle whitespace-nowrap">
+                  <td className="px-3.5 py-3 align-middle whitespace-nowrap">
                     <ArtworkStatusBadge statusInfo={statusInfo} />
                   </td>
 
                   {/* Created At */}
-                  <td className="px-4 py-3.5 align-middle text-xs text-gray-500 whitespace-nowrap">
+                  <td className="px-3.5 py-3 align-middle text-xs text-gray-500 whitespace-nowrap">
                     {formatDate(item.created_at)}
                   </td>
 
                   {/* Actions */}
-                  <td className="px-4 py-3.5 align-middle text-right whitespace-nowrap">
+                  <td className="px-3.5 py-3 align-middle text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-2 justify-end flex-nowrap">
                       {/* Primary Dynamic Artwork Action */}
                       <PrimaryArtworkActionButton
