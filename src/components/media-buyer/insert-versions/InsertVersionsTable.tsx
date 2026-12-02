@@ -35,6 +35,7 @@ interface InsertVersionsTableProps {
   isRefreshing?: boolean;
   lastRefreshedAt?: Date | null;
   validatingCount?: number;
+  isRealtimeActive?: boolean;
   onManualRefresh?: () => void;
   onOpenCreate: () => void;
   onEditVersion: (version: InsertVersion) => void;
@@ -51,6 +52,7 @@ export function InsertVersionsTable({
   isRefreshing = false,
   lastRefreshedAt = null,
   validatingCount = 0,
+  isRealtimeActive = false,
   onManualRefresh,
   onOpenCreate,
   onEditVersion,
@@ -147,7 +149,9 @@ export function InsertVersionsTable({
               {validatingCount} {validatingCount === 1 ? "artwork" : "artworks"} currently validating
             </span>
             <span className="text-amber-700">•</span>
-            <span className="text-amber-700">Auto-refreshing every 10 seconds</span>
+            <span className="text-amber-700">
+              {isRealtimeActive ? "Live updates active" : "Auto-refreshing every 10 seconds"}
+            </span>
           </div>
           {lastRefreshedAt && (
             <div className="text-amber-700 font-medium text-[11px]">

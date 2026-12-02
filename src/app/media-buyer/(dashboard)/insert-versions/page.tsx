@@ -18,6 +18,8 @@ import { CreateInsertVersionModal } from "@/components/media-buyer/insert-versio
 import { EditInsertVersionModal } from "@/components/media-buyer/insert-versions/EditInsertVersionModal";
 import { ArtworkManagementDrawer } from "@/components/media-buyer/insert-versions/ArtworkManagementDrawer";
 import { extractErrorMessage } from "@/lib/apiError";
+import { useJobsWebSocket } from "@/hooks/useJobsWebSocket";
+import { useInitialEffect } from "@/hooks/useInitialEffect";
 
 export default function MediaBuyerInsertVersionsPage() {
   const [formats, setFormats] = useState<InsertFormat[]>([]);
@@ -36,6 +38,25 @@ export default function MediaBuyerInsertVersionsPage() {
   const [artworkDrawerMode, setArtworkDrawerMode] = useState<
     "upload" | "progress" | "issues" | "review" | "approved"
   >("upload");
+
+  // WebSocket coalesced refresh signal for Artwork Management Drawer
+  const [wsRefreshSignal, setWsRefreshSignal] = useState<{
+    versionId?: string;
+    jobId?: string;
+    force?: boolean;
+    seq: number;
+  } | null>(null);
+
+  const artworkDrawerOpenRef = useRef(artworkDrawerOpen);
+  artworkDrawerOpenRef.current = artworkDrawerOpen;
+  const refreshDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingRefreshRef = useRef<{
+    versionId?: string;
+    jobId?: string;
+    force?: boolean;
+    refreshDrawer?: boolean;
+  }>({});
+  const seqCounterRef = useRef(0);
 
   // Track previous statuses for validation completion notifications (Section F.4)
   const prevStatusesRef = useRef<Map<string, string>>(new Map());
@@ -58,24 +79,41 @@ export default function MediaBuyerInsertVersionsPage() {
   const callGetVersionsRef = useRef(callGetVersions);
   callGetVersionsRef.current = callGetVersions;
 
+  const isFetchingFormatsRef = useRef(false);
+  const isFetchingVersionsRef = useRef(false);
+  const lastVersionsFetchAtRef = useRef<number>(0);
+
   const loadFormats = useCallback(() => {
+    if (isFetchingFormatsRef.current) return;
+    isFetchingFormatsRef.current = true;
+
     callGetFormatsRef.current(
       fetchInsertFormatsApi(),
       (res: any) => {
+        isFetchingFormatsRef.current = false;
         const list: InsertFormat[] = res?.data ?? res ?? [];
         if (Array.isArray(list)) {
           setFormats(list);
         }
       },
       (err: any) => {
+        isFetchingFormatsRef.current = false;
         const msg = extractErrorMessage(err, "Failed to load insert formats.");
         toast.error(msg);
       }
     );
   }, []);
 
-  // Fetch versions (supports silent background / manual refresh)
+  // Fetch versions (supports silent background / manual refresh with deduplication)
   const loadVersions = useCallback((isBackground = false) => {
+    if (isFetchingVersionsRef.current) return;
+    const now = Date.now();
+    if (isBackground && now - lastVersionsFetchAtRef.current < 1000) {
+      return;
+    }
+
+    isFetchingVersionsRef.current = true;
+    lastVersionsFetchAtRef.current = now;
     if (isBackground) {
       setIsRefreshing(true);
     }
@@ -83,6 +121,8 @@ export default function MediaBuyerInsertVersionsPage() {
     callGetVersionsRef.current(
       fetchInsertVersionsApi(),
       (res: any) => {
+        isFetchingVersionsRef.current = false;
+        lastVersionsFetchAtRef.current = Date.now();
         const list: InsertVersion[] = res?.data ?? res ?? [];
         if (Array.isArray(list)) {
           setVersions(list);
@@ -128,6 +168,7 @@ export default function MediaBuyerInsertVersionsPage() {
         setIsRefreshing(false);
       },
       (err: any) => {
+        isFetchingVersionsRef.current = false;
         setIsRefreshing(false);
         if (!isBackground) {
           const msg = extractErrorMessage(err, "Failed to load insert versions.");
@@ -137,21 +178,88 @@ export default function MediaBuyerInsertVersionsPage() {
     );
   }, []);
 
-  // Initial load
-  useEffect(() => {
+  // Consolidate multiple WebSocket events received within a short window
+  const scheduleConsolidatedRefresh = useCallback(
+    (opts: {
+      versionId?: string;
+      jobId?: string;
+      force?: boolean;
+      refreshDrawer?: boolean;
+    }) => {
+      const prev = pendingRefreshRef.current;
+      pendingRefreshRef.current = {
+        versionId: opts.versionId || prev.versionId,
+        jobId: opts.jobId || prev.jobId,
+        force: Boolean(prev.force || opts.force),
+        refreshDrawer: Boolean(prev.refreshDrawer || opts.refreshDrawer),
+      };
+
+      if (refreshDebounceRef.current) {
+        clearTimeout(refreshDebounceRef.current);
+      }
+
+      refreshDebounceRef.current = setTimeout(() => {
+        const pending = pendingRefreshRef.current;
+        pendingRefreshRef.current = {};
+        refreshDebounceRef.current = null;
+
+        loadVersions(true);
+
+        if (artworkDrawerOpenRef.current && pending.refreshDrawer) {
+          seqCounterRef.current += 1;
+          setWsRefreshSignal({
+            versionId: pending.versionId,
+            jobId: pending.jobId,
+            force: pending.force,
+            seq: seqCounterRef.current,
+          });
+        }
+      }, 250);
+    },
+    [loadVersions]
+  );
+
+  // Initial load (runs once even under Strict Mode)
+  useInitialEffect(() => {
     loadFormats();
     loadVersions(false);
-  }, [loadFormats, loadVersions]);
+  });
 
-  // Count validating artworks for polling logic (Section F.1)
+  // Clear pending debounce timer on unmount
+  useEffect(() => {
+    return () => {
+      if (refreshDebounceRef.current) clearTimeout(refreshDebounceRef.current);
+    };
+  }, []);
+
+  // Single reusable WebSocket connection for Insert Version table and Artwork Management Drawer
+  const { isRealtimeActive } = useJobsWebSocket({
+    path: "/media-buyer/jobs/ws",
+    onReady: () => {
+      scheduleConsolidatedRefresh({ force: true, refreshDrawer: true });
+    },
+    onResync: () => {
+      scheduleConsolidatedRefresh({ force: true, refreshDrawer: true });
+    },
+    onEvent: (msg) => {
+      if (msg.type === "artwork.preflight.updated") {
+        scheduleConsolidatedRefresh({
+          versionId: msg.version_id,
+          jobId: msg.job_id,
+          refreshDrawer: true,
+        });
+      }
+    },
+  });
+
+  // Count validating artworks for fallback polling logic
   const validatingCount = useMemo(() => {
     return versions.filter((v) => normalizeArtworkStatus(v).key === "validating").length;
   }, [versions]);
 
-  // Section F.1: Automatic Status Refresh when at least 1 version is "Validating"
-  // Interval: 10 seconds. Paused when document is hidden.
+  // Fallback Polling: Only runs when WebSocket updates are unavailable and >=1 version is Validating
   useEffect(() => {
-    if (validatingCount === 0) return;
+    if (validatingCount === 0 || isRealtimeActive) return;
 
     let intervalId: NodeJS.Timeout | null = null;
 
@@ -188,7 +296,7 @@ export default function MediaBuyerInsertVersionsPage() {
       stopPolling();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [validatingCount, loadVersions]);
+  }, [validatingCount, isRealtimeActive, loadVersions]);
 
   // Manual refresh handler (Section F.2)
   const handleManualRefresh = () => {
@@ -285,6 +393,7 @@ export default function MediaBuyerInsertVersionsPage() {
           isRefreshing={isRefreshing}
           lastRefreshedAt={lastRefreshedAt}
           validatingCount={validatingCount}
+          isRealtimeActive={isRealtimeActive}
           onManualRefresh={handleManualRefresh}
           onOpenCreate={() => handleOpenCreate(null)}
           onEditVersion={(v) => setEditingVersion(v)}
@@ -316,6 +425,8 @@ export default function MediaBuyerInsertVersionsPage() {
           onSuccess={handleArtworkSuccess}
           onRefreshVersions={() => loadVersions(true)}
           initialMode={artworkDrawerMode}
+          isRealtimeActive={isRealtimeActive}
+          wsRefreshSignal={wsRefreshSignal}
         />
       </main>
     </ProtectedRoute>

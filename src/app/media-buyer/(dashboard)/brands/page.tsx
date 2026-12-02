@@ -12,6 +12,7 @@ import { AddBrandSection } from "@/components/media-buyer/brands/AddBrandSection
 import { BrandListTable } from "@/components/media-buyer/brands/BrandListTable";
 import { EditBrandModal } from "@/components/media-buyer/brands/EditBrandModal";
 import { DeleteBrandDialog } from "@/components/media-buyer/brands/DeleteBrandDialog";
+import { useInitialEffect } from "@/hooks/useInitialEffect";
 
 export default function MediaBuyerBrandsPage() {
   const [brands, setBrands] = useState<BrandSubmission[]>([]);
@@ -38,9 +39,9 @@ export default function MediaBuyerBrandsPage() {
     );
   };
 
-  useEffect(() => {
+  useInitialEffect(() => {
     loadBrands();
-  }, []);
+  });
 
   useEffect(() => {
     if (data) {

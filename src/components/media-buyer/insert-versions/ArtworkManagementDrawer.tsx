@@ -60,6 +60,13 @@ interface ArtworkManagementDrawerProps {
   onSuccess: (updatedVersion: InsertVersion) => void;
   onRefreshVersions: () => void;
   initialMode?: "upload" | "progress" | "issues" | "review" | "approved";
+  isRealtimeActive?: boolean;
+  wsRefreshSignal?: {
+    versionId?: string;
+    jobId?: string;
+    force?: boolean;
+    seq: number;
+  } | null;
 }
 
 type DrawerStep = "upload" | "validate" | "review" | "approved";
@@ -143,6 +150,8 @@ export function ArtworkManagementDrawer({
   onSuccess,
   onRefreshVersions,
   initialMode,
+  isRealtimeActive = false,
+  wsRefreshSignal = null,
 }: ArtworkManagementDrawerProps) {
   // Current active workflow step and subview
   const [activeStep, setActiveStep] = useState<DrawerStep>("upload");
@@ -254,7 +263,67 @@ export function ArtworkManagementDrawer({
     }
   }, [open, version?.id, initialMode]);
 
-  // Poll individual job status when in "validate" step and drawer is open
+  // Shared helper to fetch latest preflight job details and transition drawer screen
+  const syncPreflightJob = async (
+    targetJobId: string,
+    options: { showToasts?: boolean; refreshTable?: boolean } = {}
+  ) => {
+    const { showToasts = true, refreshTable = true } = options;
+    try {
+      const apiFn = fetchArtworkPreflightJobApi(targetJobId);
+      const res = await apiFn();
+      if (!res || res.error) return;
+
+      const data = extractJobPayload(res);
+      if (data) setJobData(data);
+
+      const status = (data?.artwork_status || data?.status || "").toLowerCase();
+      if (status === "approved") {
+        setActiveStep("approved");
+        setSubView("default");
+        const newUrl =
+          extractPdfUrlFromJob(data, res) ||
+          getInitialPdfUrl(version) ||
+          fileObjectUrl;
+        if (newUrl) setProcessedPdfUrl(newUrl);
+        if (refreshTable) onRefreshVersions();
+      } else if (
+        status.includes("awaiting") ||
+        status === "awaiting_approval" ||
+        data?.approval_pending
+      ) {
+        if (showToasts && activeStep === "validate") {
+          toast.success("Your artwork has passed validation and is ready for review.");
+        }
+        setActiveStep("review");
+        setSubView("default");
+        const newUrl =
+          extractPdfUrlFromJob(data, res) ||
+          getInitialPdfUrl(version) ||
+          fileObjectUrl;
+        if (newUrl) setProcessedPdfUrl(newUrl);
+        if (refreshTable) onRefreshVersions();
+      } else if (status.includes("fail") || status.includes("failed")) {
+        if (showToasts && activeStep === "validate" && subView !== "issues") {
+          toast.error("Your artwork requires changes before it can be approved.");
+        }
+        setActiveStep("validate");
+        setSubView("issues");
+        if (refreshTable) onRefreshVersions();
+      } else if (status.includes("error")) {
+        if (showToasts && activeStep === "validate" && subView !== "issues") {
+          toast.error("We were unable to complete your artwork validation. Please try again.");
+        }
+        setActiveStep("validate");
+        setSubView("issues");
+        if (refreshTable) onRefreshVersions();
+      }
+    } catch (err) {
+      console.warn("Could not check preflight job status:", err);
+    }
+  };
+
+  // Sync job status on validate step; only run 5s fallback polling when WebSocket is unavailable
   useEffect(() => {
     if (!open || !version || activeStep !== "validate") {
       return;
@@ -283,60 +352,46 @@ export function ArtworkManagementDrawer({
 
     let isMounted = true;
 
-    const checkJob = async () => {
-      try {
-        const apiFn = fetchArtworkPreflightJobApi(currentJobId);
-        const res = await apiFn();
-        if (!isMounted) return;
-
-        if (res && !res.error) {
-          const data = extractJobPayload(res);
-          if (data) setJobData(data);
-
-          const status = (data?.artwork_status || data?.status || "").toLowerCase();
-          if (
-            status.includes("awaiting") ||
-            status === "awaiting_approval" ||
-            data?.approval_pending
-          ) {
-            toast.success("Your artwork has passed validation and is ready for review.");
-            setActiveStep("review");
-            setSubView("default");
-            const newUrl =
-              extractPdfUrlFromJob(data, res) ||
-              getInitialPdfUrl(version) ||
-              fileObjectUrl;
-            if (newUrl) setProcessedPdfUrl(newUrl);
-            onRefreshVersions();
-          } else if (status.includes("fail") || status.includes("failed")) {
-            toast.error("Your artwork requires changes before it can be approved.");
-            setActiveStep("validate");
-            setSubView("issues");
-            onRefreshVersions();
-          } else if (status.includes("error")) {
-            toast.error("We were unable to complete your artwork validation. Please try again.");
-            setActiveStep("validate");
-            setSubView("issues");
-            onRefreshVersions();
-          }
-        }
-      } catch (err) {
-        // If preflight job endpoint is not yet mounted on backend, simulate or log quietly
-        console.warn("Could not check preflight job status:", err);
-      }
-    };
-
     // Initial check
-    checkJob();
+    const runCheck = () => {
+      if (!isMounted) return;
+      syncPreflightJob(currentJobId, { showToasts: true, refreshTable: true });
+    };
+    runCheck();
 
-    // 5-second interval per F.3 requirement
-    const interval = setInterval(checkJob, 5000);
+    // Regular API polling is only required when WebSocket updates are unavailable
+    if (isRealtimeActive) {
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    const interval = setInterval(runCheck, 5000);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [open, version?.id, version?.preflight_job_id, activeStep, subView, jobId]);
+  }, [open, version?.id, version?.preflight_job_id, activeStep, subView, jobId, isRealtimeActive]);
+
+  // Handle WebSocket refresh signals (ready, resync, artwork.preflight.updated)
+  useEffect(() => {
+    if (!open || !version || !wsRefreshSignal) return;
+
+    const currentJobId = version.preflight_job_id || jobId;
+    const matchesJob =
+      Boolean(wsRefreshSignal.force) ||
+      (Boolean(wsRefreshSignal.jobId) && wsRefreshSignal.jobId === currentJobId) ||
+      (Boolean(wsRefreshSignal.versionId) && wsRefreshSignal.versionId === version.id);
+
+    if (!matchesJob || !currentJobId) return;
+
+    // Table refresh is already consolidated in parent; fetch job details to sync drawer state
+    syncPreflightJob(currentJobId, { showToasts: false, refreshTable: false });
+    if (activeStep === "review" || activeStep === "approved") {
+      setPdfRefreshKey((k) => k + 1);
+    }
+  }, [wsRefreshSignal?.seq]);
 
   // PDF preview for review/approved steps is resolved server-side via /api/pdf-preview?job_id=...
   // No duplicate client-side fetchArtworkPreflightJobApi call is needed here.
